@@ -151,6 +151,52 @@
             top: 0; left: 0; width: 100%; height: 100%;
             background: radial-gradient(ellipse at center, rgba(0,0,0,0) 62%, rgba(0,0,0,0.28) 100%);
         }
+        #world-explosion {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            color: white;
+            text-align: center;
+            pointer-events: none;
+            background: #000;
+        }
+        #world-explosion.active {
+            display: flex;
+            animation: world-explosion-flash 3.2s ease-out forwards;
+        }
+        #world-explosion .explosion-message {
+            opacity: 0;
+            animation: explosion-message 3.2s ease-out forwards;
+        }
+        #world-explosion h1 { color: white; margin: 0; }
+        #world-explosion p { font-size: 1.4rem; }
+        canvas.world-blast {
+            animation: world-blast 3.2s ease-in forwards;
+        }
+        @keyframes world-explosion-flash {
+            0% { background: rgba(255, 255, 255, 0); }
+            8% { background: #fff; }
+            20% { background: radial-gradient(circle, #fff4ad, #ff7b00 40%, #a50000 100%); }
+            55% { background: #170700; }
+            100% { background: #000; }
+        }
+        @keyframes explosion-message {
+            0%, 45% { opacity: 0; transform: scale(0.7); }
+            60% { opacity: 1; transform: scale(1.1); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        @keyframes world-blast {
+            0%, 15% { transform: translate(0, 0) scale(1); }
+            20% { transform: translate(9px, -7px) rotate(0.4deg); }
+            25% { transform: translate(-8px, 6px) rotate(-0.4deg); }
+            30% { transform: translate(5px, 4px) rotate(0.2deg); }
+            55% { transform: scale(1.15); filter: brightness(4) saturate(0); }
+            100% { transform: scale(1.8); filter: brightness(5) saturate(0); opacity: 0; }
+        }
         /* Snakkeboble */
         #speech-bubble {
             position: absolute;
@@ -252,15 +298,21 @@
             <div id="hunger" title="Vekt: spis ved matskålen"><div id="hunger-fill"></div></div>
             <div id="controls-help" class="hidden">
                 WASD gå · Shift løp · Ctrl snik<br>
-                Mus: snu kamera (306°) · Hjul: zoom<br>
+                Mus: snu kamera (360°) · Hjul: zoom<br>
                 W + A/D: kameraet svinger med<br>
-                M mjau · E bruk/lek · F ut av buret
+                Hold Space for gjentatte hopp · Hold B: stråle · P: bæsjeklump · Hold L: laserøyne · Q kattunge
             </div>
             <div id="help-hint">H: kontroller</div>
             <div id="prompt-box"></div>
         </div>
 
         <div id="speech-bubble" class="hidden"></div>
+    </div>
+    <div id="world-explosion" aria-live="assertive">
+        <div class="explosion-message">
+            <h1>💥 BOOM! 💥</h1>
+            <p>Katten ble så stor at hele verden eksploderte!</p>
+        </div>
     </div>
 
     <script>
@@ -272,7 +324,7 @@
         let catAge = 'adult';    // baby | teen | adult
 
         // Tilstander
-        let gameState = 'MENU'; // MENU, CAGE, FREE, PLAYING_BALL
+        let gameState = 'MENU'; // MENU, CAGE, FREE, PLAYING_BALL, EXPLODING
         let isCrouching = false;
         let isSprinting = false;
         const standHeight = 0.65;
@@ -281,6 +333,25 @@
         // Bevegelse
         const moveState = { forward: false, backward: false, left: false, right: false };
         let prevTime = performance.now();
+        let catVerticalVelocity = 0;
+        let catGrounded = true;
+        let spaceHeld = false;
+        let canHoldJump = false;
+        let jumpCount = 0;
+        let jumpHoldTime = 0;
+        let poopKeyHeld = false;
+        let laserKeyHeld = false;
+        let laserAttractActive = false;
+        let playerShrinkScale = 1;
+        const SPAWN_KITTEN_WEIGHT = 0.6;
+        const KITTEN_SPAWN_WEIGHT_COST = 0.1;
+        const MIN_PLAYER_SIZE = 0.55;
+        const KITTEN_EAT_DURATION = 5;
+        const JUMP_VELOCITY = 4.8;
+        const DOUBLE_JUMP_VELOCITY = 4.2;
+        const GRAVITY = 12;
+        const GROUND_Y = 0;
+        const CAT_COLLISION_RADIUS = 0.25;
 
         // --- KAMERA (ORBIT RUNDT KATTEN) ---
         let camYaw = 0;                 // horisontal snuing rundt katten (radianer)
@@ -289,9 +360,9 @@
         const MIN_CAM_DISTANCE = 1.2;
         const MAX_CAM_DISTANCE = 9.0;
 
-        // Maks snuing rundt katten. 306 grader totalt (153° mot hver side fra utgangspunktet).
-        const MAX_ORBIT_YAW = THREE.MathUtils.degToRad(306);
-        const MIN_PITCH = THREE.MathUtils.degToRad(5);   // kan se nesten rett opp under katten
+        // Full 360-graders snuing rundt katten.
+        const MAX_ORBIT_YAW = THREE.MathUtils.degToRad(360);
+        const MIN_PITCH = THREE.MathUtils.degToRad(0);   // kan se nesten rett opp under katten
         const MAX_PITCH = THREE.MathUtils.degToRad(85);  // kan se nesten rett ned på katten
 
         // Kamera auto-følger katten når den går, men manuell snuing pauser auto-følgingen
@@ -299,7 +370,7 @@
         const MANUAL_ORBIT_PAUSE = 1200; // ms
 
         function clampYaw(v) {
-            return THREE.MathUtils.clamp(v, -MAX_ORBIT_YAW / 2, MAX_ORBIT_YAW / 2);
+            return ((v + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
         }
         function lerpAngle(a, b, t) {
             let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -314,8 +385,20 @@
         const promptBox = document.getElementById('prompt-box');
         const catInfo = document.getElementById('cat-info');
         const controlsHelp = document.getElementById('controls-help');
+        const worldExplosion = document.getElementById('world-explosion');
         let helpTimer = null;
         const speechBubble = document.getElementById('speech-bubble');
+
+        function triggerWorldExplosion() {
+            if (gameState === 'EXPLODING') return;
+            gameState = 'EXPLODING';
+            keyEHeld = false;
+            spaceHeld = false;
+            speechBubble.classList.add('hidden');
+            renderer.domElement.classList.add('world-blast');
+            worldExplosion.classList.add('active');
+            window.setTimeout(() => window.location.reload(), 3200);
+        }
 
         document.getElementById('btn-choose-cat').addEventListener('click', () => {
             mainMenu.classList.add('hidden');
@@ -757,14 +840,15 @@
         const AGE_SCALE = { baby: 0.5, teen: 0.78, adult: 1.0 };
         const AGE_HEAD  = { baby: 1.38, teen: 1.16, adult: 1.0 };
         const AGE_LABEL = { baby: 'Baby', teen: 'Ungdom', adult: 'Voksen' };
+        const AGE_GROWTH_THRESHOLDS = { baby: 1.5, teen: 3 };
         const FUR_LABEL = { normal: 'Vanlig pels', fluffy: 'Kjempefluffy', hairless: 'Ingen hår' };
         const BASE_LEG_Y = 0.16;
         const HEAD_BASE = new THREE.Vector3(0, 0.52, -0.42);
 
-        // Vekt: 0.5 = skinntynn, 1 = normal, 2.6 = kjempefeit
+        // Vektgrensa brukes bare til å skalere vektmåleren; katten kan bli tyngre enn dette.
         const WEIGHT_MIN = 0.5, WEIGHT_MAX = 2.6;
         function girthFromWeight(w) {
-            w = THREE.MathUtils.clamp(w, WEIGHT_MIN, WEIGHT_MAX);
+            w = Math.max(WEIGHT_MIN, w);
             return w <= 1 ? 0.62 + 0.38 * ((w - 0.5) / 0.5) : 1 + (w - 1) * 0.8125;
         }
         function weightLabel(w) {
@@ -962,6 +1046,7 @@
             const pinkMat = new THREE.MeshStandardMaterial({ color: 0xff8fa3, roughness: 0.7 });
 
             let furMatBase, whiteBase;
+            const furMaterials = new Set();
             if (hairless) {
                 const skin = baseColor.clone().lerp(new THREE.Color(0xe6b5a3), 0.6);
                 furMatBase = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.5, map: _skinBase, bumpMap: _skinBase, bumpScale: 0.9 });
@@ -970,12 +1055,14 @@
                 furMatBase = new THREE.MeshStandardMaterial({ color: baseColor.clone().multiplyScalar(0.88), roughness: 0.95 });
                 whiteBase = new THREE.MeshStandardMaterial({ color: whiteColor.clone(), roughness: 0.95 });
             }
+            furMaterials.add(furMatBase);
 
             const shell = (mesh, color, layers, lenMul, rx, ry) => {
                 if (!rig.furLen) return;
                 const n = Math.max(2, Math.round(layers * q));
                 for (let i = 1; i <= n; i++) {
                     const m = makeShellMaterial(color, i / n, rig.furLen * lenMul, rig.disp, furTexFor(rx, ry));
+                    if (color === baseColor) furMaterials.add(m);
                     const s = new THREE.Mesh(mesh.geometry, m);
                     s.receiveShadow = true;
                     mesh.add(s);
@@ -1062,6 +1149,9 @@
 
             // Pelsfarger er hex (sRGB) og må konverteres én gang
             fixSceneColors(root);
+            rig.furMaterialColors = new Map(
+                Array.from(furMaterials, material => [material, material.color.clone()])
+            );
             rig.irisBase = rig.face.irisMat.color.clone();
             rig.irisAngry = new THREE.Color(0xffa000).convertSRGBToLinear();
 
@@ -1148,7 +1238,8 @@
 
                 // Rotasjon rundt kroppens midte (rygg/rulling), ellers står kroppen på bakken
                 const sc = this.ageScale, r = s.roll, py = bodyY * sc;
-                root.scale.setScalar(sc);
+                const lengthScale = 1 + Math.max(0, this.weight - 1) * 0.08;
+                root.scale.set(sc, sc, sc * lengthScale);
                 root.rotation.z = r;
                 root.position.set(py * Math.sin(r), py * (1 - Math.cos(r)) + 0.07 * sc * (1 - Math.cos(r)) / 2 + hop, 0);
 
@@ -1170,7 +1261,7 @@
             };
 
             rig.radius = function () {
-                return THREE.MathUtils.clamp(0.26 * this.ageScale * (0.7 + 0.3 * this.girth), 0.12, 0.58);
+                return CAT_COLLISION_RADIUS;
             };
 
             rig.update(0.016, 0, null);   // sett riktig form fra første bilde
@@ -1216,18 +1307,23 @@
             if (gameState !== 'MENU' && !isLocked && e.button === 0) dragging = true;
         });
         document.addEventListener('mouseup', () => { dragging = false; });
-        window.addEventListener('blur', () => { dragging = false; });
+        window.addEventListener('blur', () => {
+            dragging = false;
+            poopKeyHeld = false;
+            laserKeyHeld = false;
+        });
 
-        const MOUSE_SENSITIVITY = 0.0025;
+        const MOUSE_SENSITIVITY = -0.0025;
         document.addEventListener('mousemove', (e) => {
-            if (gameState === 'MENU') return;
+            if (gameState === 'MENU' || gameState === 'EXPLODING') return;
             if (!isLocked && !dragging) return;
 
             const movementX = e.movementX || 0;
             const movementY = e.movementY || 0;
 
-            // Horisontal snuing rundt katten — begrenset til 306° totalt
+            // Horisontal snuing rundt katten
             camYaw = clampYaw(camYaw + movementX * MOUSE_SENSITIVITY);
+
             // Vertikal tilt av kameraet
             camPitch = THREE.MathUtils.clamp(
                 camPitch - movementY * MOUSE_SENSITIVITY,
@@ -1652,7 +1748,7 @@
         })();
 
         // --- SPILLERENS KATT: vekt, mat, hveising, rulling ---
-        let catWeight = 1;                 // 0.5 skinntynn ... 1 normal ... 2.6 kjempefeit
+        let catWeight = 1;                 // 0.5 skinntynn ... 1 normal ... ubegrenset kjempefeit
         let keyEHeld = false;
         let hissUntil = 0;
         let isEatingNow = false;
@@ -1660,12 +1756,29 @@
         let weightBand = 0;
         let lastHudKey = '';
         let camSizeMul = 1;
+        const WORLD_EXPLOSION_WEIGHT = 15;
         const HUNGER_RATE = 0.003;         // vekt som forsvinner per sekund uten mat (normal i ca. 50 s, skinntynn etter ca. 2 min)
         const hungerFill = document.getElementById('hunger-fill');
         const _prevCatPos = new THREE.Vector3(), _catVel = new THREE.Vector3();
 
         function bowlDist() {
             return Math.hypot(catGroup.position.x - bowl.position.x, catGroup.position.z - bowl.position.z);
+        }
+
+        function updatePlayerAge() {
+            const nextAge = catAge === 'baby' && catWeight >= AGE_GROWTH_THRESHOLDS.baby
+                ? 'teen'
+                : catAge === 'teen' && catWeight >= AGE_GROWTH_THRESHOLDS.teen
+                    ? 'adult'
+                    : null;
+            if (!nextAge) return;
+
+            catAge = nextAge;
+            catRig.age = nextAge;
+            catRig.ageScale = AGE_SCALE[nextAge];
+            catRig.headScale = AGE_HEAD[nextAge];
+            lastHudKey = '';
+            showSpeechBubble(`${catName} vokser opp: ${AGE_LABEL[nextAge]}!`, 2400);
         }
 
         function startHiss() {
@@ -1696,14 +1809,16 @@
         // Kjøres hver ramme: vekt, spising, poser, uttrykk, pelsfysikk og kamerahøyde
         function updatePlayerRig(delta, time) {
             const rig = catRig;
-            if (!rig) return;
+            if (!rig || gameState === 'EXPLODING') return;
             const s = rig.state;
             const hissing = time < hissUntil;
 
             // Spise ved matskålen (hold E)
+            const wasEating = isEatingNow;
             isEatingNow = keyEHeld && bowlDist() < 1.25 && gameState === 'FREE' && !hissing;
+            if (wasEating && !isEatingNow) dropPlayerPoop();
             if (isEatingNow) {
-                catWeight = Math.min(WEIGHT_MAX, catWeight + 0.26 * delta);
+                catWeight += 0.26 * delta;
                 crunchTimer -= delta;
                 if (crunchTimer <= 0) { playCrunch(); crunchTimer = 0.32; }
                 const bx = bowl.position.x - catGroup.position.x, bz = bowl.position.z - catGroup.position.z;
@@ -1712,6 +1827,11 @@
                 // sult: uten mat blir katten tynn (feite katter går ned saktere)
                 catWeight = Math.max(WEIGHT_MIN, catWeight - HUNGER_RATE * (catWeight > 1 ? 0.6 : 1) * delta);
             }
+            if (catWeight >= WORLD_EXPLOSION_WEIGHT) {
+                triggerWorldExplosion();
+                return;
+            }
+            updatePlayerAge();
             s.eatTarget = isEatingNow ? 1 : 0;
             rig.weight = catWeight;
 
@@ -1754,7 +1874,12 @@
                 lastHudKey = key;
                 catInfo.innerText = `Katt: ${catName} · ${AGE_LABEL[catAge]} · ${label}`;
             }
-            hungerFill.style.width = (((catWeight - WEIGHT_MIN) / (WEIGHT_MAX - WEIGHT_MIN)) * 100).toFixed(0) + '%';
+            const hungerPercent = THREE.MathUtils.clamp(
+                ((catWeight - WEIGHT_MIN) / (WEIGHT_MAX - WEIGHT_MIN)) * 100,
+                0,
+                100
+            );
+            hungerFill.style.width = hungerPercent.toFixed(0) + '%';
             hungerFill.style.background = catWeight < 0.8 ? '#e74c3c' : (catWeight < 1.4 ? '#2ecc71' : (catWeight < 2.0 ? '#f39c12' : '#8e44ad'));
 
             // En kort snakkeboble når katten går inn i et nytt vektbånd
@@ -1783,6 +1908,14 @@
             stopPurr();
 
             camYaw = 0; camPitch = 0.45; camDistance = 3.4; camActualDist = camDistance;
+            catVerticalVelocity = 0;
+            catGrounded = true;
+            jumpCount = 0;
+            jumpHoldTime = 0;
+            spaceHeld = false;
+            poopKeyHeld = false;
+            poopHasShot = false;
+            playerShrinkScale = 1;
 
             catGroup.position.set(1.5, 0, 4.5);
             catGroup.rotation.set(0, 0, 0);
@@ -1798,7 +1931,7 @@
 
         // --- TASTATUR KONTROLLER ---
         document.addEventListener('keydown', (e) => {
-            if (gameState === 'MENU') return;
+            if (gameState === 'MENU' || gameState === 'EXPLODING') return;
 
             if (e.code === 'KeyH') {
                 clearTimeout(helpTimer);
@@ -1816,6 +1949,43 @@
 
             // Rull på ryggen og pur (T)
             if (e.code === 'KeyT' && !e.repeat) toggleRoll();
+
+            // Spawn en tilfeldig liten katt bak spilleren (Q)
+            if (e.code === 'KeyQ' && !e.repeat && gameState === 'FREE') {
+                spawnRandomKittenBehindPlayer();
+            }
+
+            // Hold B for å sprute en sammenhengende stråle bak katten
+            if (e.code === 'KeyB' && !e.repeat && gameState === 'FREE') {
+                poopKeyHeld = true;
+            }
+
+            // Slipp en bæsjeklump (P)
+            if (e.code === 'KeyP' && !e.repeat && gameState === 'FREE') dropPlayerPoop();
+
+            // Hold L for å aktivere laserøynene
+            if (e.code === 'KeyL' && gameState === 'FREE') laserKeyHeld = true;
+
+            // Hopp med Space
+            if (e.code === 'Space') {
+                e.preventDefault();
+                if (e.repeat) return;
+                const freshPress = !spaceHeld;
+                spaceHeld = true;
+                if (gameState === 'ROLLING') exitRoll();
+                if (gameState === 'FREE' && catGrounded && !isEatingNow && performance.now() >= hissUntil) {
+                    catVerticalVelocity = JUMP_VELOCITY;
+                    catGrounded = false;
+                    jumpCount = 1;
+                    jumpHoldTime = 0;
+                    canHoldJump = true;
+                } else if (gameState === 'FREE' && !catGrounded && freshPress && jumpCount < 2 && !isEatingNow && performance.now() >= hissUntil) {
+                    catVerticalVelocity = DOUBLE_JUMP_VELOCITY;
+                    jumpCount = 2;
+                    jumpHoldTime = 0;
+                    canHoldJump = false;
+                }
+            }
 
             // Valg i buret (R eller F)
             if (gameState === 'CAGE') {
@@ -1871,8 +2041,11 @@
         });
 
         document.addEventListener('keyup', (e) => {
+            if (e.code === 'KeyB') poopKeyHeld = false;
+            if (e.code === 'KeyL') laserKeyHeld = false;
             switch (e.code) {
                 case 'KeyE': keyEHeld = false; break;
+                case 'Space': spaceHeld = false; jumpHoldTime = 0; break;
                 case 'KeyW': moveState.forward = false; break;
                 case 'KeyS': moveState.backward = false; break;
                 case 'KeyA': moveState.left = false; break;
@@ -1885,7 +2058,7 @@
         });
 
         // Kollisjonssjekk for katten
-        function checkCollision(newPos, r = 0.25) {
+        function checkCollision(newPos, r = CAT_COLLISION_RADIUS) {
             const catBox = new THREE.Box3(
                 new THREE.Vector3(newPos.x - r, 0.1, newPos.z - r),
                 new THREE.Vector3(newPos.x + r, 0.8, newPos.z + r)
@@ -1944,9 +2117,13 @@
             const rig = catRig;
             const frozen = isEatingNow || time < hissUntil;   // står stille mens den spiser og hveiser
 
-            // Snik: katten bukker seg ned
-            const targetScale = isCrouching ? 0.7 : 1.0;
-            catGroup.scale.y += (targetScale - catGroup.scale.y) * Math.min(1, 10 * delta);
+            // Hele katten vokser eller krymper gradvis med vekten
+            const weightScale = Math.max(0.9, 1 + (catWeight - 1) * 0.2);
+            const targetScale = playerShrinkScale * weightScale;
+            const targetHeightScale = (isCrouching ? 0.7 : 1.0) * targetScale;
+            catGroup.scale.y += (targetHeightScale - catGroup.scale.y) * Math.min(1, 10 * delta);
+            catGroup.scale.x += (targetScale - catGroup.scale.x) * Math.min(1, 10 * delta);
+            catGroup.scale.z += (targetScale - catGroup.scale.z) * Math.min(1, 10 * delta);
 
             // Fart: tykke katter er tregere, små katter litt raskere i forhold til størrelsen
             const wMul = THREE.MathUtils.clamp(1.15 - 0.22 * (catWeight - 1), 0.5, 1.3);
@@ -1990,6 +2167,32 @@
                 rig.walk.phase *= Math.max(0, 1 - 6 * delta);
             }
             rig.walk.amt += ((isMoving ? 1 : 0) - rig.walk.amt) * Math.min(1, 10 * delta);
+
+            // Vertikal fysikk: Space gir oppdrift, gravitasjonen trekker katten ned
+            if (!catGrounded || catGroup.position.y > GROUND_Y) {
+                if (spaceHeld && canHoldJump && catVerticalVelocity > 0 && jumpHoldTime < 0.35) {
+                    jumpHoldTime += delta;
+                    catVerticalVelocity -= GRAVITY * 0.35 * delta;
+                } else {
+                    catVerticalVelocity -= GRAVITY * delta;
+                }
+                catGroup.position.y += catVerticalVelocity * delta;
+
+                if (catGroup.position.y <= GROUND_Y) {
+                    catGroup.position.y = GROUND_Y;
+                    catVerticalVelocity = 0;
+                    catGrounded = true;
+                    jumpCount = 0;
+                    jumpHoldTime = 0;
+                    canHoldJump = false;
+                    if (spaceHeld && gameState === 'FREE' && !isEatingNow && performance.now() >= hissUntil) {
+                        catVerticalVelocity = JUMP_VELOCITY;
+                        catGrounded = false;
+                        jumpCount = 1;
+                        canHoldJump = true;
+                    }
+                }
+            }
         }
 
         // --- HOVEDLOOP (ANIMASJON & FYSIKK) ---
@@ -1999,6 +2202,8 @@
             const time = performance.now();
             const delta = Math.min(0.05, (time - prevTime) / 1000);
             prevTime = time;
+            updatePlayerPoop(time);
+            updatePlayerLaser();
 
             // Fugler
             birds.forEach(bird => {
@@ -2084,17 +2289,382 @@
 
         // --- NPC-KATTER: ulik størrelse, alder, pels og vekt. Går rundt og mjauer ---
         const npcCats = [];
+        const poopObjects = [];
+        const MAX_POOP_OBJECTS = 80;
+        const NPC_RESPAWN_DELAY = 8;
+        const POOP_STREAM_SEGMENTS = 16;
+        const poopGeometry = new THREE.SphereGeometry(0.1, 10, 8);
+        const poopMaterial = new THREE.MeshStandardMaterial({ color: 0x5b321e, roughness: 1 });
+        const poopStreamGeometry = new THREE.CylinderGeometry(1, 1, 1, 8);
+        const poopStreamMaterial = new THREE.MeshStandardMaterial({ color: 0x5b321e, roughness: 1 });
+        const poopStream = new THREE.Group();
+        const poopStreamMeshes = Array.from({ length: POOP_STREAM_SEGMENTS }, () => {
+            const mesh = new THREE.Mesh(poopStreamGeometry, poopStreamMaterial);
+            mesh.visible = false;
+            poopStream.add(mesh);
+            return mesh;
+        });
+        poopStream.visible = false;
+        scene.add(poopStream);
+        const poopStreamAxis = new THREE.Vector3(0, 1, 0);
+        const poopStreamDirection = new THREE.Vector3();
+        const poopStreamSide = new THREE.Vector3();
+        const poopStreamStart = new THREE.Vector3();
+        const poopStreamToCat = new THREE.Vector3();
+        const poopStreamSegment = new THREE.Vector3();
+        const poopStreamPoints = Array.from(
+            { length: POOP_STREAM_SEGMENTS + 1 },
+            () => new THREE.Vector3()
+        );
+        const poopBrownColor = new THREE.Color(0x402d22);
+        const laserBeams = Array.from({ length: 2 }, () => {
+            const beam = new THREE.Mesh(
+                new THREE.CylinderGeometry(1, 1, 1, 8),
+                new THREE.MeshBasicMaterial({ color: 0xff3030 })
+            );
+            beam.visible = false;
+            scene.add(beam);
+            return beam;
+        });
+        const laserAxis = new THREE.Vector3(0, 1, 0);
+        const laserDirection = new THREE.Vector3();
+        const laserSide = new THREE.Vector3();
+        const laserStart = new THREE.Vector3();
+        const laserHitPoint = new THREE.Vector3();
+        const laserToObstacle = new THREE.Vector3();
+        const laserAttractTarget = new THREE.Vector3();
+
+        function addPoop(position, scale) {
+            const group = new THREE.Group();
+            const parts = [
+                [0, 0.06, 0, 1.15, 0.7, 0.9],
+                [0, 0.14, 0, 0.85, 0.62, 0.72],
+                [0.02, 0.21, -0.01, 0.56, 0.52, 0.55]
+            ];
+            for (const [x, y, z, sx, sy, sz] of parts) {
+                const piece = new THREE.Mesh(poopGeometry, poopMaterial);
+                piece.position.set(x, y, z);
+                piece.scale.set(sx, sy, sz);
+                piece.castShadow = true;
+                piece.receiveShadow = true;
+                group.add(piece);
+            }
+            group.position.copy(position);
+            group.scale.setScalar(scale);
+            scene.add(group);
+            poopObjects.push({ group });
+
+            if (poopObjects.length > MAX_POOP_OBJECTS) {
+                scene.remove(poopObjects.shift().group);
+            }
+        }
+
+        function dropPoopBehind(position, yaw, scale) {
+            const rear = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+            const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const candidates = [
+                rear.clone().multiplyScalar(0.38 * scale),
+                side.clone().multiplyScalar(0.38 * scale),
+                side.clone().multiplyScalar(-0.38 * scale),
+                rear.clone().multiplyScalar(-0.38 * scale)
+            ];
+            for (const offset of candidates) {
+                const spot = position.clone().add(offset);
+                spot.y = 0;
+                if (!checkCollision(spot, 0.1 * scale)) {
+                    addPoop(spot, scale);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function dropPlayerPoop() {
+            if (catRig) dropPoopBehind(catGroup.position, catGroup.rotation.y, catRig.ageScale * catGroup.scale.x);
+        }
+
+        function updatePlayerPoop(time) {
+            if (!poopKeyHeld || gameState !== 'FREE' || !catRig) {
+                poopStream.visible = false;
+                return;
+            }
+
+            const sizeScale = catRig.ageScale * catGroup.scale.x * Math.max(1, catRig.girth);
+            const rearScale = catRig.ageScale * catGroup.scale.z
+                * (1 + Math.max(0, catRig.weight - 1) * 0.08);
+            const range = 4.2 * sizeScale;
+            const radius = Math.max(0.04, 0.055 * sizeScale);
+            poopStreamDirection.set(Math.sin(catGroup.rotation.y), 0, Math.cos(catGroup.rotation.y));
+            poopStreamSide.set(Math.cos(catGroup.rotation.y), 0, -Math.sin(catGroup.rotation.y));
+            poopStreamStart.copy(catGroup.position).addScaledVector(poopStreamDirection, 0.28 * rearScale);
+            poopStreamStart.y += (catRig.bodyY - 0.05) * catRig.ageScale * catGroup.scale.y;
+
+            for (let i = 0; i <= POOP_STREAM_SEGMENTS; i++) {
+                const progress = i / POOP_STREAM_SEGMENTS;
+                const wobble = sizeScale * progress * (
+                    Math.sin(time * 0.012 - progress * 8) * 0.16
+                    + Math.sin(time * 0.007 + progress * 13) * 0.06
+                );
+                poopStreamPoints[i]
+                    .copy(poopStreamStart)
+                    .addScaledVector(poopStreamDirection, range * progress)
+                    .addScaledVector(poopStreamSide, wobble);
+            }
+
+            let visibleSegments = POOP_STREAM_SEGMENTS;
+            for (let i = 0; i < POOP_STREAM_SEGMENTS; i++) {
+                poopStreamToCat.copy(poopStreamPoints[i]).add(poopStreamPoints[i + 1]).multiplyScalar(0.5);
+                if (checkCollision(poopStreamToCat, radius) || checkCollision(poopStreamPoints[i + 1], radius)) {
+                    visibleSegments = i;
+                    break;
+                }
+            }
+
+            const pulse = 0.9 + Math.sin(time * 0.045) * 0.1;
+            poopStream.visible = visibleSegments > 0;
+            for (let i = 0; i < POOP_STREAM_SEGMENTS; i++) {
+                const mesh = poopStreamMeshes[i];
+                mesh.visible = i < visibleSegments;
+                if (!mesh.visible) continue;
+
+                const start = poopStreamPoints[i];
+                const end = poopStreamPoints[i + 1];
+                poopStreamSegment.copy(end).sub(start);
+                const length = poopStreamSegment.length();
+                mesh.position.copy(start).add(end).multiplyScalar(0.5);
+                mesh.quaternion.setFromUnitVectors(poopStreamAxis, poopStreamSegment.normalize());
+                mesh.scale.set(radius * pulse, length, radius * pulse);
+            }
+
+            npcCats.forEach(n => {
+                const u = n.userData;
+                if (u.dead || visibleSegments === 0) return;
+
+                const bodyHeight = n.position.y + u.rig.bodyY * u.rig.ageScale;
+                const hitRadius = u.radius + radius;
+                const verticalReach = 0.32 * u.rig.ageScale + radius;
+                for (let i = 0; i < visibleSegments; i++) {
+                    const start = poopStreamPoints[i];
+                    const end = poopStreamPoints[i + 1];
+                    const dx = end.x - start.x;
+                    const dz = end.z - start.z;
+                    const lengthSquared = dx * dx + dz * dz;
+                    if (lengthSquared === 0) continue;
+
+                    poopStreamToCat.set(n.position.x - start.x, 0, n.position.z - start.z);
+                    const along = THREE.MathUtils.clamp((poopStreamToCat.x * dx + poopStreamToCat.z * dz) / lengthSquared, 0, 1);
+                    const closestX = start.x + dx * along;
+                    const closestZ = start.z + dz * along;
+                    const catX = n.position.x - closestX;
+                    const catZ = n.position.z - closestZ;
+                    const streamHeight = start.y + (end.y - start.y) * along;
+
+                    if (catX * catX + catZ * catZ <= hitRadius * hitRadius
+                        && Math.abs(bodyHeight - streamHeight) <= verticalReach) {
+                        u.dead = true;
+                        u.respawnTimer = NPC_RESPAWN_DELAY;
+                        u.goToBowl = false;
+                        u.eatingTimer = 0;
+                        u.poopAfterEating = false;
+                        u.path.length = 0;
+                        u.pathIndex = 0;
+                        u.rig.state.eatTarget = 0;
+                        u.rig.state.flail = 0;
+                        u.rig.state.rollTarget = Math.PI;
+                        u.rig.furMaterialColors.forEach((color, material) => {
+                            material.color.copy(color).lerp(poopBrownColor, 0.96);
+                        });
+                        break;
+                    }
+                }
+            });
+        }
+
+        function updatePlayerLaser() {
+            laserAttractActive = false;
+            if (!laserKeyHeld || gameState !== 'FREE' || !catRig) {
+                laserBeams.forEach(beam => { beam.visible = false; });
+                return;
+            }
+
+            const scale = catRig.ageScale * catGroup.scale.x;
+            const range = 14 * scale;
+            const radius = 0.018 * scale;
+            laserDirection.set(-Math.sin(catGroup.rotation.y), 0, -Math.cos(catGroup.rotation.y));
+            laserSide.set(Math.cos(catGroup.rotation.y), 0, -Math.sin(catGroup.rotation.y));
+            laserStart.copy(catGroup.position).addScaledVector(laserDirection, 0.52 * scale);
+            laserStart.y += (catRig.bodyY + 0.235) * scale;
+
+            let visibleLength = range;
+            const step = Math.max(0.15, 0.25 * scale);
+            for (let distance = step; distance < range; distance += step) {
+                laserToObstacle.copy(laserStart).addScaledVector(laserDirection, distance);
+                if (checkCollision(laserToObstacle, radius)) {
+                    visibleLength = Math.max(0, distance - step);
+                    break;
+                }
+            }
+
+            laserHitPoint.copy(laserStart).addScaledVector(laserDirection, visibleLength);
+            laserAttractTarget.set(laserHitPoint.x, 0, laserHitPoint.z);
+            laserAttractActive = visibleLength > 0;
+            laserBeams.forEach((beam, index) => {
+                beam.visible = visibleLength > 0;
+                if (!beam.visible) return;
+                const eyeOffset = (index === 0 ? -1 : 1) * 0.07 * scale;
+                beam.position.copy(laserStart)
+                    .addScaledVector(laserSide, eyeOffset)
+                    .addScaledVector(laserDirection, visibleLength * 0.5);
+                beam.quaternion.setFromUnitVectors(laserAxis, laserDirection);
+                beam.scale.set(radius, visibleLength, radius);
+            });
+        }
+
+        const NPC_NAV_CELL_SIZE = 0.5;
+
+        function npcCellPosition(x, z) {
+            return new THREE.Vector3(x * NPC_NAV_CELL_SIZE, 0, z * NPC_NAV_CELL_SIZE);
+        }
+
+        function isNpcCellWalkable(x, z, radius) {
+            const position = npcCellPosition(x, z);
+            return Math.abs(position.x) < 38 && Math.abs(position.z) < 38 && !checkCollision(position, radius);
+        }
+
+        function nearestWalkableNpcCell(position, radius) {
+            const baseX = Math.round(position.x / NPC_NAV_CELL_SIZE);
+            const baseZ = Math.round(position.z / NPC_NAV_CELL_SIZE);
+            for (let ring = 0; ring <= 5; ring++) {
+                let nearest = null, nearestDistance = Infinity;
+                for (let dx = -ring; dx <= ring; dx++) {
+                    for (let dz = -ring; dz <= ring; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+                        const x = baseX + dx, z = baseZ + dz;
+                        if (!isNpcCellWalkable(x, z, radius)) continue;
+                        const candidate = npcCellPosition(x, z);
+                        const distance = candidate.distanceToSquared(position);
+                        if (distance < nearestDistance) {
+                            nearest = { x, z };
+                            nearestDistance = distance;
+                        }
+                    }
+                }
+                if (nearest) return nearest;
+            }
+            return null;
+        }
+
+        function pushNpcPathNode(heap, node) {
+            let index = heap.length;
+            heap.push(node);
+            while (index > 0) {
+                const parent = Math.floor((index - 1) / 2);
+                if (heap[parent].f <= node.f) break;
+                heap[index] = heap[parent];
+                index = parent;
+            }
+            heap[index] = node;
+        }
+
+        function popNpcPathNode(heap) {
+            const first = heap[0];
+            const last = heap.pop();
+            if (heap.length) {
+                let index = 0;
+                while (index * 2 + 1 < heap.length) {
+                    let child = index * 2 + 1;
+                    if (child + 1 < heap.length && heap[child + 1].f < heap[child].f) child++;
+                    if (heap[child].f >= last.f) break;
+                    heap[index] = heap[child];
+                    index = child;
+                }
+                heap[index] = last;
+            }
+            return first;
+        }
+
+        function findNpcPath(start, destination, radius) {
+            const startCell = nearestWalkableNpcCell(start, radius);
+            const goalCell = nearestWalkableNpcCell(destination, radius);
+            if (!startCell || !goalCell) return null;
+
+            const keyFor = (x, z) => `${x},${z}`;
+            const startKey = keyFor(startCell.x, startCell.z);
+            const goalKey = keyFor(goalCell.x, goalCell.z);
+            const heuristic = (x, z) => Math.hypot(goalCell.x - x, goalCell.z - z);
+            const open = [];
+            const cameFrom = new Map();
+            const scores = new Map([[startKey, 0]]);
+            const closed = new Set();
+            pushNpcPathNode(open, { x: startCell.x, z: startCell.z, g: 0, f: heuristic(startCell.x, startCell.z) });
+
+            const directions = [
+                [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+                [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]
+            ];
+            let found = false, searched = 0;
+            while (open.length && searched < 30000) {
+                const current = popNpcPathNode(open);
+                const currentKey = keyFor(current.x, current.z);
+                if (closed.has(currentKey) || current.g !== scores.get(currentKey)) continue;
+                if (currentKey === goalKey) { found = true; break; }
+                closed.add(currentKey);
+                searched++;
+
+                for (const [dx, dz, cost] of directions) {
+                    const x = current.x + dx, z = current.z + dz;
+                    if (!isNpcCellWalkable(x, z, radius)) continue;
+                    if (dx && dz && (!isNpcCellWalkable(current.x + dx, current.z, radius) || !isNpcCellWalkable(current.x, current.z + dz, radius))) continue;
+                    const key = keyFor(x, z);
+                    if (closed.has(key)) continue;
+                    const nextScore = current.g + cost;
+                    if (nextScore >= (scores.get(key) ?? Infinity)) continue;
+                    scores.set(key, nextScore);
+                    cameFrom.set(key, currentKey);
+                    pushNpcPathNode(open, { x, z, g: nextScore, f: nextScore + heuristic(x, z) });
+                }
+            }
+            if (!found) return null;
+
+            const path = [];
+            let key = goalKey;
+            while (key) {
+                const [x, z] = key.split(',').map(Number);
+                path.push(npcCellPosition(x, z));
+                if (key === startKey) break;
+                key = cameFrom.get(key);
+            }
+            if (key !== startKey) return null;
+            return path.reverse();
+        }
+
+        function routeNPCTo(n, destination) {
+            const u = n.userData;
+            const path = findNpcPath(n.position, destination, u.radius);
+            if (!path) return false;
+            u.path = path;
+            u.pathIndex = 0;
+            u.wanderTarget.copy(path[path.length - 1]);
+            u.blockedTime = 0;
+            return true;
+        }
 
         function pickWanderTarget(n) {
             const u = n.userData, b = u.bounds;
+            if (u.goToBowl) {
+                if (routeNPCTo(n, bowl.position)) return;
+                u.goToBowl = false;
+            }
             for (let tries = 0; tries < 14; tries++) {
                 const t = new THREE.Vector3(
                     b.x + (Math.random() * 2 - 1) * b.r, 0,
                     b.z + (Math.random() * 2 - 1) * b.r
                 );
-                if (!checkCollision(t, u.radius)) { u.wanderTarget.copy(t); return; }
+                if (!checkCollision(t, u.radius) && routeNPCTo(n, t)) return;
             }
             u.wanderTarget.set(n.position.x, 0, n.position.z);
+            u.path = [u.wanderTarget.clone()];
+            u.pathIndex = 0;
         }
 
         // o: { color, fur, age, size, weight, eyeColor, bounds }
@@ -2108,7 +2678,24 @@
             g.position.set(x, 0, z);
             g.userData = {
                 rig, bounds: o.bounds,
+                respawn: {
+                    position: new THREE.Vector3(x, 0, z),
+                    rotationY: g.rotation.y,
+                    goToBowl: o.age === 'baby'
+                },
                 wanderTarget: new THREE.Vector3(x, 0, z),
+                goToBowl: o.age === 'baby',
+                eatingTimer: 0,
+                poopAfterEating: false,
+                poopCooldown: 18 + Math.random() * 24,
+                respawnTimer: 0,
+                dead: false,
+                laserTarget: new THREE.Vector3(),
+                followingLaser: false,
+                laserRouteCooldown: 0,
+                path: [],
+                pathIndex: 0,
+                blockedTime: 0,
                 speed: (0.7 + Math.random() * 0.7) * (0.65 + 0.35 * rig.ageScale),
                 meowTimer: 2 + Math.random() * 6,
                 idle: 0,
@@ -2121,6 +2708,59 @@
             pickWanderTarget(g);
         }
 
+        function spawnRandomKittenBehindPlayer() {
+            if (catWeight < SPAWN_KITTEN_WEIGHT) {
+                showSpeechBubble('Jeg må bli mett for å få en kattunge! 🍖', 1800);
+                return;
+            }
+
+            const behind = new THREE.Vector3(
+                Math.sin(catGroup.rotation.y),
+                0,
+                Math.cos(catGroup.rotation.y)
+            );
+
+            let spawnPosition = null;
+            for (const distance of [1.2, 1.6, 2.0]) {
+                const candidate = catGroup.position.clone()
+                    .addScaledVector(behind, distance);
+                candidate.x += (Math.random() * 2 - 1) * 0.35;
+                candidate.z += (Math.random() * 2 - 1) * 0.35;
+                if (!checkCollision(candidate, CAT_COLLISION_RADIUS)) {
+                    spawnPosition = candidate;
+                    break;
+                }
+            }
+
+            if (!spawnPosition) {
+                showSpeechBubble('Det er ikke plass bak meg! 🐾', 1800);
+                return;
+            }
+
+            const colors = [0xf5f6fa, 0xe67e22, 0x222222, 0x6a4a3a, 0x8a8d96, 0xd9a77f, 0xf0d9a8];
+            const furs = ['normal', 'fluffy', 'hairless'];
+            const eyeColors = [0x7ec850, 0x5aa0e8, 0xe0a030];
+
+            spawnNPC(spawnPosition.x, spawnPosition.z, {
+                color: colors[Math.floor(Math.random() * colors.length)],
+                fur: furs[Math.floor(Math.random() * furs.length)],
+                age: 'baby',
+                size: 0.75 + Math.random() * 0.25,
+                weight: 0.7 + Math.random() * 0.4,
+                eyeColor: eyeColors[Math.floor(Math.random() * eyeColors.length)],
+                bounds: { x: spawnPosition.x, z: spawnPosition.z, r: 3 }
+            });
+
+            const kitten = npcCats[npcCats.length - 1];
+            kitten.rotation.y = catGroup.rotation.y + Math.PI;
+            kitten.userData.respawn.rotationY = kitten.rotation.y;
+            kitten.userData.goToBowl = true;
+            routeNPCTo(kitten, bowl.position);
+            catWeight = Math.max(WEIGHT_MIN, catWeight - KITTEN_SPAWN_WEIGHT_COST);
+            playerShrinkScale = Math.max(MIN_PLAYER_SIZE, playerShrinkScale - 0.08);
+            showSpeechBubble('En ny liten katt dukket opp! 🐱', 1800);
+        }
+
         // Katter i alle størrelser: små kattunger, store maine coon-typer, tynne, runde og feite
         spawnNPC(3.5, 2.5,  { color: 0x222222, fur: 'normal',   age: 'adult', size: 1.0,  weight: 1.0, bounds: { x: 3,    z: 1,   r: 2.5 } });                      // svart katt i stua
         spawnNPC(-3.2, -2.5, { color: 0xf5f6fa, fur: 'fluffy',   age: 'teen',  size: 1.0,  weight: 0.9, eyeColor: 0x5aa0e8, bounds: { x: -3.2, z: -2.5, r: 1.0 } }); // hvit fluffy ungdom
@@ -2131,9 +2771,75 @@
         spawnNPC(-8.5, -9,  { color: 0x1a1a1a, fur: 'fluffy',   age: 'baby',  size: 1.0,  weight: 1.0, eyeColor: 0xe0a030, bounds: { x: -8,   z: -9,  r: 2.5 } }); // svart fluffy baby
         spawnNPC(9.0, -13,  { color: 0xf0d9a8, fur: 'normal',   age: 'teen',  size: 1.05, weight: 0.7, bounds: { x: 9,    z: -13, r: 2.5 } });                      // tynn kremfarget ungdom
 
+        function respawnNPC(n) {
+            const u = n.userData, rig = u.rig;
+            rig.furMaterialColors.forEach((color, material) => material.color.copy(color));
+            n.position.copy(u.respawn.position);
+            n.rotation.y = u.respawn.rotationY;
+            u.dead = false;
+            u.respawnTimer = 0;
+            u.goToBowl = u.respawn.goToBowl;
+            u.eatingTimer = 0;
+            u.poopAfterEating = false;
+            u.poopCooldown = 20 + Math.random() * 25;
+            u.meowTimer = 2 + Math.random() * 6;
+            u.idle = 0;
+            u.path.length = 0;
+            u.pathIndex = 0;
+            u.blockedTime = 0;
+            u.followingLaser = false;
+            u.laserRouteCooldown = 0;
+            u.vel.set(0, 0, 0);
+            u.prev.copy(n.position);
+            rig.state.roll = 0;
+            rig.state.rollTarget = 0;
+            rig.state.eat = 0;
+            rig.state.eatTarget = 0;
+            rig.state.flail = 0;
+            rig.walk.amt = 0;
+            rig.walk.phase = 0;
+            pickWanderTarget(n);
+        }
+
         function updateNPCs(delta, time) {
             npcCats.forEach(n => {
                 const u = n.userData, rig = u.rig;
+
+                if (u.dead) {
+                    u.respawnTimer -= delta;
+                    if (u.respawnTimer <= 0) {
+                        respawnNPC(n);
+                        return;
+                    }
+                    rig.walk.amt = 0;
+                    rig.state.rollTarget = Math.PI;
+                    rig.state.flail = 0;
+                    u.vel.set(0, 0, 0);
+                    u.prev.copy(n.position);
+                    rig.update(delta, time, u.vel);
+                    return;
+                }
+
+                if (laserAttractActive) {
+                    u.laserRouteCooldown = Math.max(0, u.laserRouteCooldown - delta);
+                    const targetMoved = u.laserTarget.distanceToSquared(laserAttractTarget) > 0.8 * 0.8;
+                    if ((!u.followingLaser || targetMoved) && u.laserRouteCooldown === 0) {
+                        u.goToBowl = false;
+                        u.eatingTimer = 0;
+                        u.poopAfterEating = false;
+                        rig.state.eatTarget = 0;
+                        if (routeNPCTo(n, laserAttractTarget)) {
+                            u.followingLaser = true;
+                            u.laserTarget.copy(laserAttractTarget);
+                        } else {
+                            u.followingLaser = false;
+                        }
+                        u.laserRouteCooldown = 0.7;
+                    }
+                    if (u.followingLaser) u.idle = 0;
+                } else {
+                    u.followingLaser = false;
+                }
 
                 // MJAU: NPC-katter mjauer av seg selv, rumlig fra deres posisjon
                 u.meowTimer -= delta;
@@ -2142,21 +2848,47 @@
                     u.meowTimer = 4 + Math.random() * 8;
                 }
 
+                u.poopCooldown -= delta;
                 let moving = false;
-                if (u.idle > 0) {
+                if (u.eatingTimer > 0) {
+                    u.eatingTimer = Math.max(0, u.eatingTimer - delta);
+                    rig.state.eatTarget = u.eatingTimer > 0 ? 1 : 0;
+                    if (u.eatingTimer === 0) {
+                        u.idle = 0.5;
+                        if (u.poopAfterEating) {
+                            dropPoopBehind(n.position, n.rotation.y, Math.max(0.45, rig.ageScale * 0.65));
+                            u.poopAfterEating = false;
+                            u.poopCooldown = 20 + Math.random() * 25;
+                        }
+                        pickWanderTarget(n);
+                    }
+                } else if (u.idle > 0) {
                     u.idle -= delta;
+                } else if (u.pathIndex >= u.path.length) {
+                    if (u.goToBowl) {
+                        u.goToBowl = false;
+                        u.eatingTimer = KITTEN_EAT_DURATION;
+                        u.poopAfterEating = true;
+                        rig.state.eatTarget = 1;
+                        n.rotation.y = lerpAngle(n.rotation.y, Math.atan2(-(bowl.position.x - n.position.x), -(bowl.position.z - n.position.z)), 1);
+                    } else if (u.followingLaser) {
+                        u.idle = 0;
+                    } else {
+                        u.idle = 0.5 + Math.random() * 2.5;
+                        pickWanderTarget(n);
+                    }
                 } else {
-                    const target = u.wanderTarget;
+                    const target = u.path[u.pathIndex];
                     const dx = target.x - n.position.x;
                     const dz = target.z - n.position.z;
                     const dist = Math.hypot(dx, dz);
 
-                    if (dist < 0.25) {
-                        u.idle = 0.5 + Math.random() * 2.5;   // stopper litt og ser seg rundt
-                        pickWanderTarget(n);
+                    if (dist < 0.16) {
+                        u.pathIndex++;
                     } else {
                         const nx = dx / dist, nz = dz / dist;
-                        const step = u.speed * delta;
+                        const runMultiplier = u.followingLaser ? 2.8 : 1;
+                        const step = u.speed * runMultiplier * delta;
                         const old = n.position.clone();
 
                         n.position.x += nx * step;
@@ -2165,14 +2897,23 @@
                         n.position.z += nz * step;
                         if (checkCollision(n.position, u.radius)) {
                             n.position.x = afterX; n.position.z = old.z;
-                            if (Math.random() < 0.4) pickWanderTarget(n);
+                        }
+                        if (n.position.distanceToSquared(old) < 1e-8) {
+                            u.blockedTime += delta;
+                            if (u.blockedTime > 0.4 && !routeNPCTo(n, u.wanderTarget)) pickWanderTarget(n);
+                        } else {
+                            u.blockedTime = 0;
                         }
 
                         const targetYaw = Math.atan2(-nx, -nz);
                         n.rotation.y = lerpAngle(n.rotation.y, targetYaw, Math.min(1, 8 * delta));
                         moving = true;
-                        rig.walk.phase += delta * u.speed * 3 / (0.6 + 0.4 * rig.ageScale);
+                        rig.walk.phase += delta * u.speed * runMultiplier * 3 / (0.6 + 0.4 * rig.ageScale);
                     }
+                }
+                if (u.poopCooldown <= 0 && !u.goToBowl && u.eatingTimer === 0) {
+                    dropPoopBehind(n.position, n.rotation.y, Math.max(0.45, rig.ageScale * 0.65));
+                    u.poopCooldown = 20 + Math.random() * 35;
                 }
                 rig.walk.amt += ((moving ? 1 : 0) - rig.walk.amt) * Math.min(1, 8 * delta);
                 if (!moving) rig.walk.phase *= Math.max(0, 1 - 6 * delta);
