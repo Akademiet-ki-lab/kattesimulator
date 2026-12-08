@@ -18,24 +18,29 @@ Et 3D-spill i nettleseren der du er en katt: velg alder og pels (også kjempeflu
 | **W A S D** | Gå |
 | **Shift** | Løp |
 | **Ctrl** | Snik |
-| **Mus** | Snu kameraet rundt katten (306°). Klikk på skjermen først. |
+| **Mus** | Snu kameraet rundt katten (360°). Klikk på skjermen først. |
 | **Musehjul** | Zoom |
+| **Space** | Hold for å hoppe gjentatte ganger ved landing; slipp og trykk igjen i lufta for dobbelthopp |
+| **Q** | Spawn en tilfeldig liten katt bak deg hvis vekten er minst 0.6; bruker 0.1 vekt |
+| **P** | Legg en bæsjeklump bak katten |
+| **B** | Hold for å sprute en vinglete bæsj-stråle fra under halen; den blir større med katten. Treff gjør NPC-katter brune, legger dem stille på ryggen og de respawner etter 8 sekunder |
+| **L** | Hold for å skyte rette laserstråler fra øynene; NPC-kattene løper mot treffpunktet uten å endre farge |
 | **M** | Mjau (to ulike lyder) |
 | **E** (hold) | Spis ved matskålen i kjøkkenet |
 | **E** | Lek med ballen / gå gjennom katteluka |
 | **T** | Legg deg på ryggen, rull rundt og pur |
-| **Y** | Hopp og hveis, med sint ansikt og tenner |
+| **Y** | Hveis, med sint ansikt og tenner |
 | **F** | Gå ut av buret |
 | **R** | Bli i buret |
 | **H** | Vis eller skjul kontrollene |
 
 ## Mat og vekt
 
-Uten mat blir katten tynn: etter ca. ett minutt er den «tynn», og etter ca. to minutter «skinntynn». Hold **E** ved matskålen for å spise. Spiser du mye, blir katten rund, feit og til slutt **kjempefeit**: den vokser, blir tregere og får større hode. Stolpen under navnet viser vekten.
+Uten mat blir katten tynn: etter ca. ett minutt er den «tynn», og etter ca. to minutter «skinntynn». Hold **E** ved matskålen for å spise; spilleren og NPC-katter legger automatisk en bæsjeklump når måltidet er ferdig. Spiser du mye, blir katten rund, feit og til slutt **kjempefeit**: den fortsetter å vokse uten en øvre vektgrense, også i lengden. Baby blir ungdom ved vekt 1,5, og ungdom blir voksen ved 3. Når katten når vekt 15, eksploderer verden og spillet starter automatisk på nytt.
 
 ## Pels og katter
 
-Pelsen er bygd av mange tynne lag og har fysikk: den svaier, henger etter når katten går og faller ned når den ligger på ryggen. Det finnes åtte NPC-katter i ulike størrelser, aldre og pelstyper (kattunger, kjempestore fluffy katter, tynne, feite og hårløse). De går rundt og mjauer.
+Pelsen er bygd av mange tynne lag og har fysikk: den svaier, henger etter når katten går og faller ned når den ligger på ryggen. Det finnes åtte NPC-katter i ulike størrelser, aldre og pelstyper (kattunger, kjempestore fluffy katter, tynne, feite og hårløse). De går rundt, finner veier forbi hindringer og døråpninger, mjauer og bæsjer. Kollisjonssonene holder normal kattestørrelse selv om katten vokser. Treff med B-strålen gjør NPC-kattene brune før de respawner etter 8 sekunder.
 
 ## Slik kjører du det lokalt
 
